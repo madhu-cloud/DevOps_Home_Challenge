@@ -1,0 +1,13 @@
+apiVersion: v2
+name: devops-app
+version: 0.1.0
+appVersion: "1.0"
+description: A Helm chart for deploying the DevOps sample application
+keywords:
+  - devops
+  - demo
+  - flask
+home: https://github.com/your-repo/devops-challenge
+maintainers:
+  - name: Madhu
+    email: madhu.example@example.com

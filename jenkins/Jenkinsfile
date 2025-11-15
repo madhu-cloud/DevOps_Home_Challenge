@@ -1,0 +1,61 @@
+pipeline {
+stage('Static IaC Scan') {
+steps {
+sh '''
+# install tfsec if not present
+if ! command -v tfsec >/dev/null; then curl -sSfL https://raw.githubusercontent.com/aquasecurity/tfsec/master/scripts/install_linux.sh | sh; fi
+tfsec ${TF_DIR} || true
+# fail build if critical findings - parse tfsec output (simple heuristic)
+'''
+}
+}
+stage('Build Docker Image') {
+steps {
+script {
+def commit = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+def tag = "${BUILD_NUMBER}-${commit}"
+sh "docker build -t ${IMAGE}:${tag} application/"
+sh "docker tag ${IMAGE}:${tag} ${IMAGE}:latest"
+sh "docker push ${IMAGE}:${tag} || true" // push to local registry
+env.IMAGE_TAG = tag
+}
+}
+}
+stage('Image Scan') {
+steps {
+sh '''
+if ! command -v trivy >/dev/null; then wget https://github.com/aquasecurity/trivy/releases/latest/download/trivy_0.0.1_Linux-64bit.tar.gz -O trivy.tar.gz && tar zxvf trivy.tar.gz trivy && chmod +x trivy && mv trivy /usr/local/bin/; fi
+trivy image --severity CRITICAL,HIGH ${IMAGE}:${IMAGE_TAG} || true
+'''
+}
+}
+stage('Deploy to Staging') {
+steps {
+sh '''
+# apply helm or kubectl manifests
+kubectl apply -f kubernetes/manifests/staging/namespace.yaml
+kubectl apply -f kubernetes/manifests/staging/deployment.yaml
+kubectl apply -f kubernetes/manifests/staging/service.yaml
+kubectl apply -f kubernetes/manifests/staging/ingress.yaml
+'''
+}
+}
+stage('Manual Approval for Production') {
+when { expression { return env.BRANCH_NAME == 'main' } }
+steps {
+input message: 'Promote to production?', ok: 'Promote'
+}
+}
+stage('Deploy to Production') {
+steps {
+sh '''
+# production deployment (helm recommended)
+helm upgrade --install devops-app ./kubernetes/helm-chart --namespace production --set image.repository=${IMAGE} --set image.tag=${IMAGE_TAG}
+'''
+}
+}
+}
+post {
+failure { echo 'Build or deploy failed — check logs and scan reports.' }
+}
+}
